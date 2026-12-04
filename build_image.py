@@ -1,151 +1,179 @@
 #!/usr/bin/env python3
-"""Render the Dec 4, 2026 world-news summary infographic (1024x1024 PNG).
+"""Draw the Friday 4 December 2026 world-news poster as a 1024 square PNG.
 
-All copy below was written for this image from the day's reporting; the
-script draws it with Pillow so every headline and date is pixel-accurate.
+Every headline below comes from the day's reporting; the script lays it out
+with Pillow so the date and the wording are exactly as written here.
 """
-import textwrap
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
+from PIL import ImageDraw
+from PIL import ImageFont
 
-W, H = 1024, 1024
-BG = (13, 27, 46)          # deep navy
-CARD = (23, 42, 66)        # card navy
-CARD_EDGE = (52, 84, 122)
-INK = (240, 244, 248)      # near-white
-MUTED = (178, 193, 208)    # soft grey-blue
-GOLD = (232, 184, 75)
-FOOT_BG = (17, 34, 56)
+CANVAS = (1024, 1024)
+THEME = {
+    "page": (13, 27, 46),
+    "panel": (23, 42, 66),
+    "edge": (52, 84, 122),
+    "ink": (240, 244, 248),
+    "soft": (178, 193, 208),
+    "gold": (232, 184, 75),
+    "strip": (17, 34, 56),
+    "faint": (120, 140, 165),
+}
+SANS = "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"
+SANS_BOLD = "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"
 
-REG = "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"
-BOLD = "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"
+STORIES = [
+    {
+        "tag": "USA  ·  POLITICS",
+        "colour": (36, 96, 160),
+        "head": "Senate passes Epstein files bill",
+        "body": "Senate unanimously approves forcing release of more "
+                "Epstein files; Trump signing uncertain.",
+        "credit": "Reuters",
+    },
+    {
+        "tag": "USA  ·  TECH",
+        "colour": (178, 84, 58),
+        "head": "Senators grill Nvidia chief Huang",
+        "body": "Jensen Huang grilled over China ties and an affair with "
+                "an alleged Chinese spy; his top lawyer contradicted him.",
+        "credit": "Reuters",
+    },
+    {
+        "tag": "WAR  ·  UKRAINE",
+        "colour": (158, 62, 62),
+        "head": "Russian strike kills 4 at Kyiv mall",
+        "body": "A missile hits a Kyiv shopping mall, killing four after "
+                "days of deadly attacks.",
+        "credit": "Reuters",
+    },
+    {
+        "tag": "INDIA  ·  POLITICS",
+        "colour": (120, 88, 150),
+        "head": "India passes delimitation law",
+        "body": "Parliament passes bills expanding legislatures, with a "
+                "33% women's quota; the Lok Sabha grows 790 to 850 seats.",
+        "credit": "Reuters",
+    },
+    {
+        "tag": "AFRICA  ·  DIPLOMACY",
+        "colour": (46, 110, 92),
+        "head": "UAE quits Quad on Sudan",
+        "body": "UAE withdraws from the international group on the Sudan "
+                "conflict, citing differences over the peace approach.",
+        "credit": "Jagran Josh",
+    },
+    {
+        "tag": "AFRICA  ·  AID",
+        "colour": (36, 110, 160),
+        "head": "UN seeks $2.8bn to fight hunger",
+        "body": "Guterres appeals for $2.8bn to tackle famine risk in the "
+                "Horn of Africa.",
+        "credit": "UN / Jagran Josh",
+    },
+]
 
 
-def font(path, size):
+def load_font(path, size):
     return ImageFont.truetype(path, size)
 
 
-def wrap(draw, text, fnt, max_w):
-    """Greedy word wrap returning a list of lines that fit max_w."""
-    lines = []
-    for para in text.split("\n"):
-        cur = ""
-        for word in para.split():
-            trial = (cur + " " + word).strip()
-            if draw.textlength(trial, font=fnt) <= max_w:
-                cur = trial
-            else:
-                if cur:
-                    lines.append(cur)
-                cur = word
-        if cur:
-            lines.append(cur)
-    return lines
+def fit_lines(draw, text, face, limit):
+    """Split text into lines no wider than limit, word by word."""
+    out = []
+    words = text.split()
+    pos = 0
+    while pos < len(words):
+        line = words[pos]
+        pos += 1
+        while pos < len(words):
+            longer = line + " " + words[pos]
+            if draw.textlength(longer, font=face) > limit:
+                break
+            line = longer
+            pos += 1
+        out.append(line)
+    return out
 
 
-def chip(draw, x, y, label, color):
-    f = font(BOLD, 19)
-    tw = draw.textlength(label, font=f)
-    pad_x, pad_y = 12, 6
+def tag_pill(draw, x, y, label, colour):
+    face = load_font(SANS_BOLD, 19)
+    wide = draw.textlength(label, font=face)
     draw.rounded_rectangle(
-        [x, y, x + tw + pad_x * 2, y + 30], radius=15, fill=color
+        [x, y, x + wide + 24, y + 30], radius=15, fill=colour
     )
-    draw.text((x + pad_x, y + pad_y - 1), label, font=f, fill=(255, 255, 255))
+    draw.text((x + 12, y + 5), label, font=face, fill=(255, 255, 255))
 
 
-def card(draw, x, y, w, h, tag, tag_color, headline, summary, source):
-    draw.rounded_rectangle([x, y, x + w, y + h], radius=14, fill=CARD,
-                           outline=CARD_EDGE, width=2)
-    # gold tick at the card's left edge
-    draw.rounded_rectangle([x, y + 14, x + 6, y + h - 14], radius=3, fill=GOLD)
-    cx = x + 24
-    chip(draw, cx, y + 16, tag, tag_color)
-    hf = font(BOLD, 27)
-    lines = wrap(draw, headline, hf, w - 48)
+def story_card(draw, x, y, wide, high, story):
+    draw.rounded_rectangle(
+        [x, y, x + wide, y + high], radius=14, fill=THEME["panel"],
+        outline=THEME["edge"], width=2,
+    )
+    draw.rounded_rectangle(
+        [x, y + 14, x + 6, y + high - 14], radius=3, fill=THEME["gold"]
+    )
+    inner = x + 24
+    tag_pill(draw, inner, y + 16, story["tag"], story["colour"])
+    head_face = load_font(SANS_BOLD, 27)
+    lines = fit_lines(draw, story["head"], head_face, wide - 48)
     ty = y + 58
     for ln in lines[:2]:
-        draw.text((cx, ty), ln, font=hf, fill=INK)
+        draw.text((inner, ty), ln, font=head_face, fill=THEME["ink"])
         ty += 33
-    sf = font(REG, 21)
-    slines = wrap(draw, summary, sf, w - 48)
+    body_face = load_font(SANS, 21)
+    body = fit_lines(draw, story["body"], body_face, wide - 48)
     ty += 6
-    max_lines = max(1, ((y + h - 34) - ty) // 26)
-    for ln in slines[:max_lines]:
-        draw.text((cx, ty), ln, font=sf, fill=MUTED)
+    room = max(1, ((y + high - 34) - ty) // 26)
+    for ln in body[:room]:
+        draw.text((inner, ty), ln, font=body_face, fill=THEME["soft"])
         ty += 26
-    srcf = font(REG, 16)
-    draw.text((cx, y + h - 28), "Source: " + source, font=srcf,
-              fill=(120, 140, 165))
+    draw.text(
+        (inner, y + high - 28), "Source: " + story["credit"],
+        font=load_font(SANS, 16), fill=THEME["faint"],
+    )
 
 
-def main():
-    img = Image.new("RGB", (W, H), BG)
+def render():
+    img = Image.new("RGB", CANVAS, THEME["page"])
     d = ImageDraw.Draw(img)
-
-    # subtle top band
-    d.rectangle([0, 0, W, 8], fill=GOLD)
-
-    # ---- header ----
-    d.text((36, 34), "THE WORLD IN ONE PICTURE", font=font(BOLD, 22),
-           fill=GOLD)
-    d.text((36, 62), "THE WORLD TODAY", font=font(BOLD, 66), fill=INK)
-    d.text((36, 136), "Friday, December 4, 2026",
-           font=font(REG, 30), fill=MUTED)
-    d.line([36, 182, W - 36, 182], fill=CARD_EDGE, width=2)
-
-    stories = [
-        ("USA  ·  POLITICS", (36, 96, 160),
-         "Senate passes Epstein files bill",
-         "Senate unanimously approves forcing release of more Epstein "
-         "files; Trump signing uncertain.",
-         "Reuters"),
-        ("USA  ·  TECH", (178, 84, 58),
-         "Senators grill Nvidia chief Huang",
-         "Jensen Huang grilled over China ties and an affair with an "
-         "alleged Chinese spy; his top lawyer contradicted him.",
-         "Reuters"),
-        ("WAR  ·  UKRAINE", (158, 62, 62),
-         "Russian strike kills 4 at Kyiv mall",
-         "A missile hits a Kyiv shopping mall, killing four after days "
-         "of deadly attacks.",
-         "Reuters"),
-        ("INDIA  ·  POLITICS", (120, 88, 150),
-         "India passes Delimitation Bill",
-         "Parliament passes bills expanding legislatures, with a 33% "
-         "women's quota; Lok Sabha grows 790 to 850 seats.",
-         "Reuters"),
-        ("AFRICA  ·  DIPLOMACY", (46, 110, 92),
-         "UAE quits Quad on Sudan",
-         "UAE withdraws from the international group on the Sudan "
-         "conflict, citing differences over the peace approach.",
-         "Jagran Josh"),
-        ("AFRICA  ·  AID", (36, 110, 160),
-         "UN seeks $2.8bn to fight hunger",
-         "Guterres appeals for $2.8bn to tackle famine risk in the "
-         "Horn of Africa.",
-         "UN / Jagran Josh"),
-    ]
-
-    # ---- 2 x 3 story grid ----
+    d.rectangle([0, 0, CANVAS[0], 8], fill=THEME["gold"])
+    d.text(
+        (36, 34), "THE WORLD IN ONE PICTURE",
+        font=load_font(SANS_BOLD, 22), fill=THEME["gold"],
+    )
+    d.text(
+        (36, 62), "THE WORLD TODAY",
+        font=load_font(SANS_BOLD, 66), fill=THEME["ink"],
+    )
+    d.text(
+        (36, 136), "Friday, December 4, 2026",
+        font=load_font(SANS, 30), fill=THEME["soft"],
+    )
+    d.line([36, 182, CANVAS[0] - 36, 182], fill=THEME["edge"], width=2)
     gx, gy = 36, 196
     cw, ch, gap = 464, 228, 20
-    for i, (tag, color, head, summ, src) in enumerate(stories):
+    for i, story in enumerate(STORIES):
         x = gx + (i % 2) * (cw + gap)
         y = gy + (i // 2) * (ch + gap)
-        card(d, x, y, cw, ch, tag, color, head, summ, src)
+        story_card(d, x, y, cw, ch, story)
+    fy = gy + 3 * ch + 2 * gap + 12
+    d.rounded_rectangle(
+        [36, fy, CANVAS[0] - 36, fy + 68], radius=12,
+        fill=THEME["strip"], outline=THEME["edge"], width=1,
+    )
+    d.text(
+        (56, fy + 8), "ALSO TODAY",
+        font=load_font(SANS_BOLD, 19), fill=THEME["gold"],
+    )
+    d.text(
+        (56, fy + 34),
+        "Bitcoin falls ~14%, crypto below $2tn  ·  Nepal flood toll "
+        "5,366  ·  Record El Niño to peak Dec–Jan",
+        font=load_font(SANS, 18), fill=THEME["soft"],
+    )
+    img.save("news.png")
+    print("poster written:", img.size)
 
-    # ---- footer: also today ----
-    fy = gy + 3 * ch + 2 * gap + 12   # 196 + 684 + 40 + 12 = 932
-    d.rounded_rectangle([36, fy, W - 36, fy + 68], radius=12, fill=FOOT_BG,
-                        outline=CARD_EDGE, width=1)
-    d.text((56, fy + 8), "ALSO TODAY", font=font(BOLD, 19), fill=GOLD)
-    d.text((56, fy + 34),
-           "Bitcoin falls ~14%, crypto below $2tn  ·  Nepal flood toll "
-           "5,366  ·  5.5 quake hits Turkey",
-           font=font(REG, 18), fill=MUTED)
 
-    img.save("news.png", optimize=True)
-    print("saved news.png", img.size)
-
-
-if __name__ == "__main__":
-    main()
+render()
